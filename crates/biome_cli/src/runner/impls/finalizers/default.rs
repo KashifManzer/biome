@@ -10,7 +10,7 @@ use crate::reporter::sarif::{SarifReporter, SarifReporterVisitor};
 use crate::reporter::summary::{SummaryReporter, SummaryReporterVisitor};
 use crate::reporter::terminal::{ConsoleReporter, ConsoleReporterVisitor};
 use crate::reporter::{ConsoleReporterWriter, FileReporterWriter, Reporter, ReporterWriter};
-use crate::runner::crawler::EvaluatedPath;
+use crate::runner::crawler::EvaluatedPaths;
 use crate::runner::execution::Execution;
 use crate::runner::finalizer::{FinalizePayload, Finalizer};
 use crate::runner::impls::commands::traversal::TraverseResult;
@@ -80,7 +80,7 @@ impl Finalizer for DefaultFinalizer {
                     cli_options,
                     diagnostics_payload: &diagnostics_payload,
                     summary,
-                    evaluated_paths: evaluated_paths.clone(),
+                    evaluated_paths: &evaluated_paths,
                     file_reporter_writer: &mut file_reporter_writer,
                     console,
                     fs,
@@ -100,7 +100,7 @@ impl Finalizer for DefaultFinalizer {
                         cli_options,
                         diagnostics_payload: &diagnostics_payload,
                         summary,
-                        evaluated_paths: evaluated_paths.clone(),
+                        evaluated_paths: &evaluated_paths,
                         file_reporter_writer: &mut file_reporter_writer,
                         console,
                         fs,
@@ -115,7 +115,7 @@ impl Finalizer for DefaultFinalizer {
                 execution,
                 verbose: cli_options.verbose,
                 working_directory: fs.working_directory().clone(),
-                evaluated_paths: evaluated_paths.clone(),
+                evaluated_paths: &evaluated_paths,
             };
             reporter.write(
                 &mut console_reporter_writer,
@@ -176,7 +176,7 @@ struct PrintToReporter<'a> {
     cli_options: &'a CliOptions,
     diagnostics_payload: &'a DiagnosticsPayload,
     summary: TraversalSummary,
-    evaluated_paths: Vec<EvaluatedPath>,
+    evaluated_paths: &'a EvaluatedPaths,
     file_reporter_writer: &'a mut FileReporterWriter,
     console: &'a mut dyn Console,
     fs: &'a dyn FileSystem,
@@ -205,7 +205,7 @@ fn print_to_reporter(params: PrintToReporter) -> Result<(), CliDiagnostic> {
                 execution,
                 verbose: cli_options.verbose,
                 working_directory: fs.working_directory().clone(),
-                evaluated_paths: evaluated_paths.clone(),
+                evaluated_paths,
             };
             if cli_reporter.is_file_report() {
                 reporter.write(
@@ -230,7 +230,7 @@ fn print_to_reporter(params: PrintToReporter) -> Result<(), CliDiagnostic> {
                 execution,
                 verbose: cli_options.verbose,
                 working_directory: fs.working_directory().clone(),
-                evaluated_paths: evaluated_paths.clone(),
+                evaluated_paths,
             };
             if cli_reporter.is_file_report() {
                 reporter.write(file_reporter_writer, &mut SummaryReporterVisitor)?;

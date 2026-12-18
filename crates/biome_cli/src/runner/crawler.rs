@@ -11,6 +11,7 @@ use biome_service::workspace::{ChangeFileParams, FeaturesSupported};
 use camino::Utf8PathBuf;
 use crossbeam::channel::{Sender, unbounded};
 use papaya::{HashMap, HashSet, HashSetRef, LocalGuard};
+use std::cell::OnceCell;
 use std::hash::RandomState;
 use std::marker::PhantomData;
 use std::sync::Mutex;
@@ -49,6 +50,42 @@ impl EvaluatedPath {
     }
 }
 
+/// Reporters share a single list in processing order. Only reporters that
+/// display paths pay for copying and sorting them after traversal.
+pub(crate) struct EvaluatedPaths {
+    evaluated: HashSet<BiomePath>,
+    written: HashSet<BiomePath>,
+    sorted: OnceCell<Vec<EvaluatedPath>>,
+}
+
+impl EvaluatedPaths {
+    fn new(evaluated: HashSet<BiomePath>, written: HashSet<BiomePath>) -> Self {
+        Self {
+            evaluated,
+            written,
+            sorted: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn sorted(&self) -> &[EvaluatedPath] {
+        self.sorted.get_or_init(|| {
+            let written = self.written.pin();
+            let mut paths: Vec<_> = self
+                .evaluated
+                .pin()
+                .into_iter()
+                .cloned()
+                .map(|path| {
+                    let was_written = written.contains(&path);
+                    EvaluatedPath::new(path, was_written)
+                })
+                .collect();
+            paths.sort_unstable_by(|left, right| left.path().cmp_processing_priority(right.path()));
+            paths
+        })
+    }
+}
+
 pub trait Crawler<Output> {
     type Handler: Handler;
     type ProcessFile: ProcessFile;
@@ -56,7 +93,7 @@ pub trait Crawler<Output> {
 
     fn output(
         collector_result: <Self::Collector as Collector>::Result,
-        evaluated_paths: Vec<EvaluatedPath>,
+        evaluated_paths: EvaluatedPaths,
         duration: Duration,
     ) -> Output;
 
@@ -92,7 +129,7 @@ pub trait Crawler<Output> {
                 max_diagnostics,
                 diagnostic_level,
             );
-            let (elapsed, evaluated_paths) = Self::crawl_inputs(fs, inputs, &ctx);
+            let elapsed = Self::crawl_inputs(fs, inputs, &ctx);
 
             if use_server {
                 for changed_file in ctx.take_changed_files() {
@@ -111,7 +148,7 @@ pub trait Crawler<Output> {
             }
 
             // Close the message sender before waiting for the collector.
-            drop(ctx);
+            let evaluated_paths = ctx.into_evaluated_paths();
             // wait for the main thread to finish
             handler.join().unwrap();
 
@@ -123,13 +160,12 @@ pub trait Crawler<Output> {
         Ok(Self::output(result, evaluated_paths, duration))
     }
 
-    /// Walks the input paths and processes every selected file, returning the duration of the
-    /// process and the processed paths in processing order.
+    /// Walks the input paths and processes every selected file, returning the elapsed time.
     fn crawl_inputs<'a>(
         fs: &'a dyn FileSystem,
         inputs: Vec<CrawlPath>,
         ctx: &'a CrawlerOptions<Self::Handler, Self::ProcessFile>,
-    ) -> (Duration, Vec<EvaluatedPath>) {
+    ) -> Duration {
         let start = Instant::now();
         fs.traversal(Box::new(move |scope: &dyn TraversalScope| {
             for input in inputs {
@@ -141,20 +177,7 @@ pub trait Crawler<Output> {
             }
         }));
 
-        let written_paths = ctx.written_paths.pin();
-        let mut evaluated_paths: Vec<_> = ctx
-            .evaluated_paths()
-            .into_iter()
-            .cloned()
-            .map(|path| {
-                let was_written = written_paths.contains(&path);
-                EvaluatedPath::new(path, was_written)
-            })
-            .collect();
-        evaluated_paths
-            .sort_unstable_by(|left, right| left.path().cmp_processing_priority(right.path()));
-
-        (start.elapsed(), evaluated_paths)
+        start.elapsed()
     }
 }
 
@@ -297,6 +320,10 @@ where
         }
     }
 
+    fn into_evaluated_paths(self) -> EvaluatedPaths {
+        EvaluatedPaths::new(self.evaluated_paths, self.written_paths)
+    }
+
     fn take_changed_files(&self) -> Vec<ChangedFile> {
         std::mem::take(&mut *self.changed_files.lock().unwrap())
     }
@@ -346,5 +373,36 @@ where
 
     fn store_path(&self, path: BiomePath) {
         self.evaluated_paths.pin().insert(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reporter_paths_are_sorted_once_with_write_status() {
+        let evaluated = HashSet::default();
+        let written = HashSet::default();
+        for path in ["src/z.js", "src/a.js", "z/biome.json", "src/a.js"] {
+            evaluated.pin().insert(BiomePath::new(path));
+        }
+        written.pin().insert(BiomePath::new("src/a.js"));
+
+        let paths = EvaluatedPaths::new(evaluated, written);
+        assert!(paths.sorted.get().is_none());
+        let sorted = paths.sorted();
+        assert_eq!(
+            sorted
+                .iter()
+                .map(|entry| (entry.path().as_path().as_str(), entry.was_written()))
+                .collect::<Vec<_>>(),
+            [
+                ("z/biome.json", false),
+                ("src/a.js", true),
+                ("src/z.js", false)
+            ]
+        );
+        assert!(std::ptr::eq(sorted, paths.sorted()));
     }
 }

@@ -1,6 +1,6 @@
 use crate::cli_options::CliOptions;
 use crate::runner::CommandRunner;
-use crate::runner::crawler::EvaluatedPath;
+use crate::runner::crawler::EvaluatedPaths;
 use crate::runner::execution::Execution;
 use crate::runner::impls::collectors::default::DefaultCollector;
 use crate::runner::impls::crawlers::default::DefaultCrawler;
@@ -218,7 +218,7 @@ where
 
 pub(crate) struct TraverseResult {
     pub(crate) summary: TraversalSummary,
-    pub(crate) evaluated_paths: Vec<EvaluatedPath>,
+    pub(crate) evaluated_paths: EvaluatedPaths,
     pub(crate) diagnostics: Vec<Error>,
     pub(crate) traversal_errors: u32,
 }

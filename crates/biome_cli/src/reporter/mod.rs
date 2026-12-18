@@ -183,7 +183,7 @@ pub(crate) trait ReporterVisitor {
     fn report_handled_paths(
         &mut self,
         _writer: &mut dyn ReporterWriter,
-        _evaluated_paths: Vec<EvaluatedPath>,
+        _evaluated_paths: &[EvaluatedPath],
         _working_directory: Option<&Utf8Path>,
     ) -> io::Result<()> {
         Ok(())
